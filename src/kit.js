@@ -20,7 +20,16 @@ export function kitClipName(file) {
   return `eyes.${clipExtension(file)}`;
 }
 
-function readme(clipName) {
+const ROTATION_WORDS = {
+  auto: "auto (portrait clips turn 90° CCW into landscape, the rest stay as-is)",
+  "0": "0° (as-is)",
+  "90": "90° counter-clockwise",
+  "180": "180°",
+  "270": "90° clockwise",
+};
+
+function readme(clipName, rotation) {
+  const orientation = ROTATION_WORDS[rotation] || ROTATION_WORDS.auto;
   return `EYES // ASCII FIELD - local kit
 =================================
 
@@ -29,12 +38,19 @@ This folder was downloaded from the web page. It contains:
   launch.py, termrender.py   Python launcher + terminal ASCII renderer
   dist/                      prebuilt copy of the page
   dist/${clipName}${" ".repeat(Math.max(1, 22 - clipName.length))}your clip
+  kit-config.json            the orientation you picked on the page
+
+Chosen orientation: ${orientation}
 
 You need Python 3.9+ and a Chrome/Chromium browser. No pip installs.
 
   python3 launch.py --terminal
       plays the hacky ASCII render in this terminal, then opens the page
       fullscreen at the particle scatter / assembly hand-off.
+
+  python3 launch.py --terminal --rotate 0
+      change the orientation: auto, 0, 90 (CCW), 180 or 270 (90° CW).
+      The terminal render and the page both use it.
 
   python3 launch.py --terminal --loop --duration 60
       repeats terminal -> page cycles and stops by itself after 60 seconds.
@@ -63,10 +79,14 @@ async function fetchBytes(relative) {
 
 /**
  * @param {File} file  The user's clip.
- * @param {{ onProgress?: (ratio: number, label: string) => void }} [options]
+ * @param {{
+ *   rotation?: string,  Orientation preference picked on the page ("auto"|"0"|"90"|"180"|"270").
+ *   onProgress?: (ratio: number, label: string) => void,
+ * }} [options]
  * @returns {Promise<{ blob: Blob, filename: string, clipName: string }>}
  */
-export async function buildLocalKit(file, { onProgress } = {}) {
+export async function buildLocalKit(file, { rotation = "auto", onProgress } = {}) {
+  const safeRotation = ROTATION_WORDS[rotation] ? rotation : "auto";
   const manifestResponse = await fetch(new URL("site-manifest.json", BASE), { cache: "no-store" });
   if (!manifestResponse.ok) {
     throw new Error("The local kit is not available on this build (site-manifest.json is missing).");
@@ -94,7 +114,10 @@ export async function buildLocalKit(file, { onProgress } = {}) {
 
   const clipName = kitClipName(file);
   entries[`ascii-eyes-kit/dist/${clipName}`] = new Uint8Array(await file.arrayBuffer());
-  entries["ascii-eyes-kit/README.txt"] = new TextEncoder().encode(readme(clipName));
+  entries["ascii-eyes-kit/kit-config.json"] = new TextEncoder().encode(
+    JSON.stringify({ rotation: safeRotation }, null, 2) + "\n"
+  );
+  entries["ascii-eyes-kit/README.txt"] = new TextEncoder().encode(readme(clipName, safeRotation));
   onProgress?.((total - 0.5) / total, clipName);
 
   const zipped = await new Promise((resolve, reject) => {

@@ -1069,6 +1069,70 @@ body.is-ready .controls {
   letter-spacing: 0.1em;
 }
 
+.orient {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--scan-line);
+  border-radius: 6px;
+  background: rgba(242, 239, 231, 0.03);
+}
+
+.orient__label {
+  flex: 0 0 auto;
+  color: var(--scan-faint);
+  font-size: 8.5px;
+  letter-spacing: 0.22em;
+}
+
+.orient__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.orient__btn {
+  appearance: none;
+  border: 1px solid rgba(242, 239, 231, 0.24);
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--scan-muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.orient__btn:hover {
+  border-color: rgba(242, 239, 231, 0.6);
+  color: var(--scan-ink);
+}
+
+.orient__btn:focus-visible {
+  outline: 2px solid #f2efe7;
+  outline-offset: 3px;
+}
+
+.orient__btn[aria-pressed="true"] {
+  background: #f2efe7;
+  border-color: #f2efe7;
+  color: #050505;
+}
+
+.orient__resolved {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--scan-faint);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+}
+
 .drop__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1135,6 +1199,15 @@ body[data-phase="idle"] .hud {
 
   .landing__foot {
     flex-direction: column;
+  }
+
+  .orient {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .orient__btn {
+    padding: 7px 11px;
   }
 }
 

@@ -80,12 +80,16 @@ class TerminalRender:
     """One terminal-only render pass over the clip."""
 
     OVERHEAD = 14  # lines on screen that are not part of the ASCII feed
-    MIN_COLS = 72
+    MIN_COLS = 24
     MAX_COLS = 184
 
-    def __init__(self, clip: Path, out=sys.stdout) -> None:
+    def __init__(self, clip: Path, rotation="auto", out=sys.stdout) -> None:
         self.clip = clip
         self.out = out
+        # Orientation preference: "auto" (portrait -> 90° CCW, else as-is) or
+        # 0/90/180/270 degrees counter-clockwise. Resolved once the clip is probed.
+        self.requested_rotation = str(rotation).strip().lower() or "auto"
+        self.rotation = 90
         self.unicode = "utf" in (getattr(out, "encoding", "") or "").lower()
         self.frames: list[bytes] = []
         self.cols = 120
@@ -94,6 +98,7 @@ class TerminalRender:
         self.height = 48
         self.total = 0
         self.src_w, self.src_h = 576, 1024
+        self.disp_w, self.disp_h = self.src_h, self.src_w
         self.lookup = self._build_lookup()
         self.big = _BIG if self.unicode else _BIG_ASCII
         self.screen = ""
@@ -129,12 +134,13 @@ class TerminalRender:
         self.height = max(24, term_lines)
 
         content_width = self.width - 4
-        avail_rows = max(16, self.height - self.OVERHEAD)
-        # Rows per column for a rotated (landscape) frame in terminal cells.
-        aspect = self.src_w / self.src_h
+        avail_rows = max(12, self.height - self.OVERHEAD)
+        # Rows per column for the *displayed* (rotated) frame in terminal cells.
+        # Portrait orientations get a narrow, tall box; landscape a wide one.
+        aspect = self.disp_h / self.disp_w
         cols = min(self.MAX_COLS, content_width - 2, int(avail_rows / (CELL_ASPECT * aspect)))
         cols = max(self.MIN_COLS, cols)
-        rows = max(8, round(cols * CELL_ASPECT * aspect))
+        rows = max(1, round(cols * CELL_ASPECT * aspect))
         if rows > avail_rows:
             rows = avail_rows
             cols = max(self.MIN_COLS, int(rows / (CELL_ASPECT * aspect)))
@@ -144,10 +150,17 @@ class TerminalRender:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg or not self.clip.exists():
             return False
+        # Same orientation the web page uses: degrees counter-clockwise.
+        rotate_filters = {
+            0: [],
+            90: ["transpose=2"],          # 90° CCW (portrait -> landscape)
+            180: ["hflip", "vflip"],      # 180°
+            270: ["transpose=1"],         # 90° CW
+        }[self.rotation]
+        vf = ",".join([*rotate_filters, f"scale={self.cols}:{self.rows}:flags=area", "format=gray"])
         cmd = [
             ffmpeg, "-v", "error", "-i", str(self.clip),
-            # transpose=2 rotates 90° counter-clockwise, same as the web page.
-            "-vf", f"transpose=2,scale={self.cols}:{self.rows}:flags=area,format=gray",
+            "-vf", vf,
             "-f", "rawvideo", "pipe:1",
         ]
         try:
@@ -162,8 +175,19 @@ class TerminalRender:
         self.total = len(self.frames)
         return self.total > 0
 
+    def _resolve_rotation(self) -> int:
+        if self.requested_rotation in ("0", "90", "180", "270"):
+            return int(self.requested_rotation)
+        # auto: turn tall/portrait clips 90° CCW into landscape, keep the rest.
+        return 90 if self.src_h > self.src_w else 0
+
     def prepare(self) -> bool:
         self.src_w, self.src_h = self._probe(self.clip)
+        self.rotation = self._resolve_rotation()
+        if self.rotation in (90, 270):
+            self.disp_w, self.disp_h = self.src_h, self.src_w
+        else:
+            self.disp_w, self.disp_h = self.src_w, self.src_h
         self._choose_grid()
         return self._decode()
 
@@ -181,6 +205,27 @@ class TerminalRender:
             table.append((RAMP[index], min(3, int(tone * 4))))
         return table
 
+    def rotation_tag(self) -> str:
+        if self.rotation == 90:
+            text = " ROTATE 90° CCW "
+        elif self.rotation == 180:
+            text = " ROTATE 180° "
+        elif self.rotation == 270:
+            text = " ROTATE 90° CW "
+        else:
+            text = " NO ROTATION "
+        return text if self.unicode else text.replace("°", "")
+
+    def rotation_log(self) -> str:
+        action = {
+            90: "rotate 90° ccw",
+            180: "rotate 180°",
+            270: "rotate 90° cw",
+            0: "keep orientation",
+        }[self.rotation]
+        shape = "landscape" if self.disp_w > self.disp_h else "portrait" if self.disp_h > self.disp_w else "square"
+        return f"{action} → {self.disp_w}×{self.disp_h} {shape}"
+
     def _stamp_labels(self, cells: list[str], tiers: list[int] | None = None) -> None:
         cols = self.cols
 
@@ -193,7 +238,7 @@ class TerminalRender:
                         tiers[x] = 3 if ch != " " else 0
 
         left = " RAW FEED "
-        right = " ROTATE 90° CCW " if self.unicode else " ROTATE 90 CCW "
+        right = self.rotation_tag()
         if cols < len(left) + len(right) + 4:
             right = ""
         stamp(left, 2)
@@ -310,7 +355,14 @@ class TerminalRender:
         screen.append(f"{margin}{frame_pad}{RULE}{'└' if u else '+'}{horiz}{'┘' if u else '+'}{RESET}")
 
         # --- meta line ------------------------------------------------------
-        left_meta = f"{self.clip.name.upper()} · {self.src_w}×{self.src_h} → {self.src_h}×{self.src_w} · {FPS} FPS · LANDSCAPE"
+        clip_name = self.clip.name.upper()
+        if len(clip_name) > 18:
+            clip_name = clip_name[:17] + "…"
+        dims = f"{self.src_w}×{self.src_h}"
+        if (self.disp_w, self.disp_h) != (self.src_w, self.src_h):
+            dims += f" → {self.disp_w}×{self.disp_h}"
+        shape = "LANDSCAPE" if self.disp_w > self.disp_h else "PORTRAIT" if self.disp_h > self.disp_w else "SQUARE"
+        left_meta = f"{clip_name} · {dims} · {FPS} FPS · {shape}"
         right_meta = f"GRID {cols} × {rows} · {cols * rows:,} CELLS"
         if u and len(left_meta) + len(right_meta) + 4 <= content:
             gap = content - len(left_meta) - len(right_meta)
@@ -370,9 +422,9 @@ class TerminalRender:
         self.screen = CLEAR + BACKGROUND + "\r\n".join(screen[: self.height]) + RESET
 
 
-def run_terminal_render(clip: Path, pace_ms: int, hold_s: float = 0.7, out=sys.stdout) -> bool:
+def run_terminal_render(clip: Path, pace_ms: int, hold_s: float = 0.7, rotation="auto", out=sys.stdout) -> bool:
     """Play the terminal render pass. Returns False if it could not run."""
-    renderer = TerminalRender(clip, out=out)
+    renderer = TerminalRender(clip, rotation=rotation, out=out)
     if not renderer.prepare():
         return False
     total = renderer.total
@@ -381,7 +433,8 @@ def run_terminal_render(clip: Path, pace_ms: int, hold_s: float = 0.7, out=sys.s
     if not getattr(out, "isatty", lambda: False)():
         # Piped output: no cursor games, just a short plain-text summary.
         out.write(
-            f"EYES local render: {total} frames, {cols}x{rows} grid\nrender complete\n"
+            f"EYES local render: {total} frames, {cols}x{rows} grid · {renderer.rotation_log()}\n"
+            "render complete\n"
         )
         out.flush()
         return True
@@ -390,7 +443,7 @@ def run_terminal_render(clip: Path, pace_ms: int, hold_s: float = 0.7, out=sys.s
     chunk = 36
     logs: list[str] = [
         f"open {clip.name} · {total} frames · {FPS} fps · {renderer.src_w}×{renderer.src_h}",
-        f"rotate 90° ccw → {renderer.src_h}×{renderer.src_w} landscape",
+        renderer.rotation_log(),
         f"decode h.264 · {total} frames buffered · ok",
         f"tone lo {TONE_LO:.2f} · hi {TONE_HI:.2f} · γ {TONE_GAMMA:.2f}",
     ]

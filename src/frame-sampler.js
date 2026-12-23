@@ -77,6 +77,7 @@ function seekTo(video, time) {
  * @param {number} options.cols
  * @param {number} options.rows
  * @param {number} [options.fps]
+ * @param {number} [options.rotation]  Degrees counter-clockwise (0/90/180/270).
  * @param {(progress: {frame: number, frameCount: number, luma: Uint8Array}) => void} [options.onProgress]
  * @param {AbortSignal} [options.signal]
  */
@@ -85,6 +86,7 @@ export async function sampleVideo({
   cols,
   rows,
   fps = 30,
+  rotation = 90,
   onProgress,
   signal,
 }) {
@@ -117,7 +119,7 @@ export async function sampleVideo({
     const time = Math.min(video.duration - 0.0005, (frame + 0.5) / fps);
     await seekTo(video, time);
 
-    drawFrameRotated(ctx, video, cols, rows);
+    drawFrameRotated(ctx, video, cols, rows, rotation);
     const pixels = ctx.getImageData(0, 0, cols, rows).data;
     const offset = frame * cellCount;
 

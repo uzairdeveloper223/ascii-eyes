@@ -13,6 +13,13 @@ prebuilt dist/ with your clip in it): no Node.js or npm is needed there.
     python3 launch.py --record take1.mp4           # also record the screen with ffmpeg
     python3 launch.py --terminal --record take1.mp4 --loop --duration 75
     python3 launch.py --no-build --windowed --muted
+    python3 launch.py --terminal --rotate 180   # orientation: auto|0|90|180|270
+
+--rotate picks how the clip is turned before rendering (degrees counter-
+clockwise). "auto" turns portrait clips 90° CCW into landscape and leaves
+landscape clips as they are. A downloaded kit remembers the orientation chosen
+on the page in kit-config.json; --rotate overrides it for both the terminal
+render and the browser page.
 
 --terminal plays the local ASCII render inside this terminal first (needs
 ffmpeg), then opens the page already at the particle scatter / assembly so the
@@ -28,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import os
 import shutil
 import signal
@@ -161,6 +169,29 @@ def find_clip() -> Path | None:
                 if candidate.is_file():
                     return candidate
     return None
+
+
+ROTATIONS = ("auto", "0", "90", "180", "270")
+
+
+def kit_rotation() -> str:
+    """Orientation saved by the web page when it built this kit (default auto)."""
+    config = ROOT / "kit-config.json"
+    try:
+        value = str(json.loads(config.read_text(encoding="utf-8")).get("rotation", "auto"))
+    except Exception:
+        return "auto"
+    return value if value in ROTATIONS else "auto"
+
+
+def rotation_words(rotation: str) -> str:
+    return {
+        "auto": "auto (portrait → 90° CCW, landscape as-is)",
+        "0": "as-is (0°)",
+        "90": "90° counter-clockwise",
+        "180": "180°",
+        "270": "90° clockwise",
+    }.get(rotation, rotation)
 
 
 def clip_duration(clip: Path, fallback: float = 14.4) -> float:
@@ -362,6 +393,7 @@ def parse_args() -> argparse.Namespace:
             "  python3 launch.py --terminal --record takes/take1.mp4 --loop --duration 75\n"
             "  python3 launch.py --loop --record takes/take2.mp4 --duration 75\n"
             "  python3 launch.py --terminal --windowed --muted --pace 5000\n"
+            "  python3 launch.py --terminal --rotate 180\n"
         ),
     )
     parser.add_argument(
@@ -384,6 +416,12 @@ def parse_args() -> argparse.Namespace:
         "--pace", type=int,
         help=f"scan prelude length in ms (default {TERMINAL_PACE_MS} with --terminal, "
              f"{WEB_SCAN_PACE_MS} for the in-page scan)",
+    )
+    parser.add_argument(
+        "--rotate", choices=ROTATIONS,
+        help="orientation of the clip in degrees counter-clockwise: auto (portrait clips "
+             "turn 90° CCW into landscape, the rest stay as-is), 0, 90, 180 or 270 (= 90° CW). "
+             "Default: the orientation saved in kit-config.json, else auto",
     )
     parser.add_argument("--drift", type=int, help=f"override the full-intro drift time in ms (default {DRIFT_MS})")
     parser.add_argument("--assemble", type=int, help=f"override the full-intro assembly time in ms (default {ASSEMBLE_MS})")
@@ -431,6 +469,9 @@ def main() -> int:
             "drop eyes.mp4 into public/ (or dist/) to preload one"
         )
 
+    rotation = args.rotate or kit_rotation()
+    log(f"orientation: {rotation} · {rotation_words(rotation)}")
+
     terminal_pace = args.pace if args.pace is not None else TERMINAL_PACE_MS
     port = args.port or free_port()
     server = start_server(port)
@@ -443,6 +484,7 @@ def main() -> int:
         if clip_name:
             # Skip the page's upload screen and preload the clip served from dist/.
             params.append(f"clip={quote(clip_name)}")
+        params.append(f"rotate={quote(rotation)}")
         if not args.muted:
             params.append("sound=1")
         if handoff:
@@ -551,7 +593,7 @@ def main() -> int:
                     log(f"terminal render pass · {terminal_pace / 1000.0:.1f}s · ctrl+c to abort")
                 else:
                     log(f"terminal render pass · {terminal_pace / 1000.0:.1f}s")
-                played = run_terminal_render(clip, terminal_pace, hold_s=0.65)
+                played = run_terminal_render(clip, terminal_pace, hold_s=0.65, rotation=rotation)
                 if not played:
                     log("terminal prelude could not run; the page will show its own scan instead")
 

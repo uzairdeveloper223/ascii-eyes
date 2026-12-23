@@ -4,11 +4,13 @@
 // melt back into particles and loop.
 
 import {
-  CHAR_ASPECT,
   GRID_COLUMNS,
   TONE,
   drawScanPreview,
   gridRowsFor,
+  normalizeRotation,
+  resolveRotation,
+  rotatedSize,
 } from "./ascii.js";
 import { ensureMetadata, sampleVideo } from "./frame-sampler.js";
 import { sampleWithWebCodecs, supportsWebCodecs } from "./webcodecs-sampler.js";
@@ -50,6 +52,9 @@ const SETTINGS = {
   // ?clip=eyes.mp4: auto-load a clip served next to the page (local launcher).
   // Without it the page opens on the landing screen so anyone can drop a file.
   clip: (query.get("clip") || "").trim(),
+  // ?rotate=auto|0|90|180|270: starting orientation (degrees CCW). "auto"
+  // turns portrait clips 90° CCW into landscape and leaves the rest as-is.
+  rotate: normalizeRotation(query.get("rotate")),
 };
 
 // A chosen clip lives only in this tab as an object URL; it is never uploaded.
@@ -77,6 +82,9 @@ const dom = {
   scanRes: $("#scan-res"),
   scanFile: $("#scan-file"),
   scanDims: $("#scan-dims"),
+  scanRotateTag: $("#scan-rotate-tag"),
+  orientButtons: Array.from(document.querySelectorAll("[data-rotate]")),
+  orientResolved: $("#orient-resolved"),
   landing: $("#landing"),
   drop: $("#drop"),
   dropIdle: $("#drop-idle"),
@@ -133,6 +141,7 @@ const scanState = {
   bufferLogged: false,
   cols: 0,
   rows: 0,
+  rotation: 90,
 };
 
 let renderer = null;
@@ -140,8 +149,10 @@ let mode = "boot"; // boot | intro | live
 let uiPhase = "";
 let media = null;
 /**
- * The active clip: { file, url, name, isObjectUrl }.
+ * The active clip: { file, url, name, isObjectUrl, rotation, meta }.
  * `file` is the user's picked File (null for the launcher's own ?clip= file).
+ * `rotation` is the orientation preference ("auto" | "0" | "90" | "180" | "270").
+ * `meta` is { width, height, duration } once the clip's metadata has been probed.
  */
 let clip = null;
 let introStart = 0;
@@ -551,7 +562,7 @@ function waitForDecode(gen) {
   });
 }
 
-function startDecode({ gen, url, cols, rows, frameCount }) {
+function startDecode({ gen, url, cols, rows, frameCount, rotation }) {
   const s = scanState;
   s.decoded = 0;
   s.lumaFrames = new Array(frameCount);
@@ -574,6 +585,7 @@ function startDecode({ gen, url, cols, rows, frameCount }) {
           cols,
           rows,
           fps: PLAYBACK_FPS,
+          rotation,
           onProgress,
         });
       } catch (fastError) {
@@ -590,6 +602,7 @@ function startDecode({ gen, url, cols, rows, frameCount }) {
       cols,
       rows,
       fps: PLAYBACK_FPS,
+      rotation,
       onProgress,
     });
   };
@@ -624,6 +637,98 @@ function setLandingError(message) {
   dom.landingError.hidden = !message;
 }
 
+/* --- orientation ----------------------------------------------------------- */
+
+/** Short feed-tag text for an actual rotation in degrees CCW. */
+function rotationTag(rotation) {
+  if (rotation === 90) return "ROTATE 90° CCW";
+  if (rotation === 180) return "ROTATE 180°";
+  if (rotation === 270) return "ROTATE 90° CW";
+  return "NO ROTATION";
+}
+
+/** Log line describing how the clip is oriented before sampling. */
+function rotationLog(rotation, width, height) {
+  const { width: outW, height: outH } = rotatedSize(width, height, rotation);
+  const shape = outH > outW ? "portrait" : outW > outH ? "landscape" : "square";
+  const action =
+    rotation === 90
+      ? "rotate 90° ccw"
+      : rotation === 180
+        ? "rotate 180°"
+        : rotation === 270
+          ? "rotate 90° cw"
+          : "keep orientation";
+  return `${action} → ${outW}×${outH} ${shape}`;
+}
+
+/** The choice with the rotation "auto" would pick spelled out, e.g. "90° CCW". */
+function autoRotationText(width, height) {
+  const resolved = resolveRotation("auto", width, height);
+  const shape = height > width ? "portrait" : width > height ? "landscape" : "square";
+  const action =
+    resolved === 90 ? "rotates 90° CCW" : resolved === 180 ? "rotates 180°" : resolved === 270 ? "rotates 90° CW" : "stays as-is";
+  return `${shape} ${width}×${height} → auto ${action}`;
+}
+
+/** Paint the orientation segmented control for the currently selected clip. */
+function updateOrientationUi() {
+  const pref = clip?.rotation || "auto";
+  for (const button of dom.orientButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.rotate === pref));
+  }
+  if (!dom.orientResolved) return;
+  const meta = clip?.meta;
+  if (!meta) {
+    dom.orientResolved.textContent = pref === "auto"
+      ? "Portrait clips turn 90° CCW into landscape; landscape clips stay as they are."
+      : `Clips are rotated ${pref === "270" ? "90° clockwise" : `${pref}° counter-clockwise`} before rendering.`;
+    return;
+  }
+  const rotation = resolveRotation(pref, meta.width, meta.height);
+  const { width, height } = rotatedSize(meta.width, meta.height, rotation);
+  const shape = height > width ? "portrait" : width > height ? "landscape" : "square";
+  dom.orientResolved.textContent =
+    pref === "auto"
+      ? `Auto: ${autoRotationText(meta.width, meta.height)} · ${rotationTag(rotation).toLowerCase()}`
+      : `${rotationTag(rotation)} · ${width}×${height} ${shape}`;
+}
+
+for (const button of dom.orientButtons) {
+  button.addEventListener("click", () => {
+    if (!clip) return;
+    clip.rotation = normalizeRotation(button.dataset.rotate);
+    updateOrientationUi();
+  });
+}
+
+/** Read a picked clip's dimensions/duration without decoding it. */
+function probeClipMeta(target) {
+  return new Promise((resolve) => {
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.muted = true;
+    let settled = false;
+    const finish = (meta) => {
+      if (settled) return;
+      settled = true;
+      probe.removeAttribute("src");
+      probe.load();
+      resolve(meta);
+    };
+    probe.addEventListener("loadedmetadata", () => {
+      finish({
+        width: probe.videoWidth,
+        height: probe.videoHeight,
+        duration: Number.isFinite(probe.duration) ? probe.duration : 0,
+      });
+    });
+    probe.addEventListener("error", () => finish(null));
+    window.setTimeout(() => finish(null), 8000);
+    probe.src = target.url;
+  });
+}
+
 function releaseClip() {
   if (clip?.isObjectUrl && clip.url) URL.revokeObjectURL(clip.url);
   clip = null;
@@ -636,6 +741,8 @@ function libraryClip() {
     url: new URL(SETTINGS.clip, document.baseURI).href,
     name: SETTINGS.clip.split("/").pop() || SETTINGS.clip,
     isObjectUrl: false,
+    rotation: SETTINGS.rotate,
+    meta: null,
   };
 }
 
@@ -673,12 +780,40 @@ function selectFile(file) {
   }
 
   releaseClip();
-  clip = { file, url: URL.createObjectURL(file), name: file.name, isObjectUrl: true };
+  clip = {
+    file,
+    url: URL.createObjectURL(file),
+    name: file.name,
+    isObjectUrl: true,
+    rotation: "auto",
+    meta: null,
+  };
   dom.pickedName.textContent = file.name;
   dom.pickedInfo.textContent = `${formatBytes(file.size)} · stays on this device`;
   resetKitButton();
   dom.btnNew.hidden = false;
+  updateOrientationUi();
   renderLanding();
+
+  // Read the clip's dimensions so the orientation control can say what "auto"
+  // resolves to before anything is decoded.
+  const target = clip;
+  probeClipMeta(target).then((meta) => {
+    if (clip !== target || !meta) return;
+    target.meta = meta;
+    const duration = meta.duration
+      ? `${Math.floor(meta.duration / 60)}:${String(Math.floor(meta.duration % 60)).padStart(2, "0")}`
+      : "";
+    dom.pickedInfo.textContent = [
+      formatBytes(file.size),
+      meta.width && meta.height ? `${meta.width}×${meta.height}` : "",
+      duration,
+      "stays on this device",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    updateOrientationUi();
+  });
 }
 
 function openLanding() {
@@ -698,6 +833,8 @@ function openLanding() {
   pointer.target = 0;
   pointer.strength = 0;
   setLandingError("");
+  resetKitButton();
+  updateOrientationUi();
   renderLanding();
   dom.landing.hidden = false;
 }
@@ -711,6 +848,8 @@ async function downloadKit() {
   dom.btnDownloadKit.textContent = "BUILDING KIT… 0%";
   try {
     const { blob, filename } = await buildLocalKit(file, {
+      rotation: clip.rotation,
+      meta: clip.meta,
       onProgress: (ratio) => {
         dom.btnDownloadKit.textContent = `BUILDING KIT… ${Math.round(ratio * 100)}%`;
       },
@@ -866,39 +1005,44 @@ async function boot() {
     await ensureMetadata(dom.video);
     if (gen !== bootGen) return;
 
+    // Resolve the orientation preference (auto: portrait -> 90° CCW, else as-is).
+    const videoWidth = dom.video.videoWidth;
+    const videoHeight = dom.video.videoHeight;
+    const rotation = resolveRotation(clip.rotation, videoWidth, videoHeight);
+    const { width: shownW, height: shownH } = rotatedSize(videoWidth, videoHeight, rotation);
+
     const cols = GRID_COLUMNS;
-    const rows = gridRowsFor(cols, dom.video.videoWidth, dom.video.videoHeight);
+    const rows = gridRowsFor(cols, videoWidth, videoHeight, rotation);
     const frameCount = Math.max(1, Math.floor(dom.video.duration * PLAYBACK_FPS + 0.05));
     const glyphCount = cols * rows;
 
     scanState.cols = cols;
     scanState.rows = rows;
     scanState.total = frameCount;
+    scanState.rotation = rotation;
 
     dom.scanTotal.textContent = padCount(frameCount);
     dom.scanFile.textContent = clipName.toUpperCase();
-    dom.scanDims.textContent = `${dom.video.videoWidth} × ${dom.video.videoHeight} → ${dom.video.videoHeight} × ${dom.video.videoWidth}`;
+    dom.scanDims.textContent =
+      shownW === videoWidth && shownH === videoHeight
+        ? `${videoWidth} × ${videoHeight} · AS-IS`
+        : `${videoWidth} × ${videoHeight} → ${shownW} × ${shownH}`;
+    dom.scanRotateTag.textContent = rotationTag(rotation);
     dom.scanRes.textContent = `${cols} × ${rows} GRID`;
     dom.scanGrid.textContent = `${cols} × ${rows}`;
     dom.scanGlyphs.textContent = glyphCount.toLocaleString("en-US");
     dom.metaGrid.textContent = `GRID ${cols} × ${rows}`;
     dom.metaGlyphs.textContent = `${glyphCount.toLocaleString("en-US")} GLYPHS`;
 
-    pushScanLog(
-      `open ${clipName} · ${frameCount} frames · ${dom.video.videoWidth}×${dom.video.videoHeight}`
-    );
-    pushScanLog(
-      `rotate 90° ccw → ${dom.video.videoHeight}×${dom.video.videoWidth} landscape`
-    );
-    pushScanLog(
-      `luma grid ${cols}×${rows} · ${glyphCount.toLocaleString("en-US")} cells`
-    );
+    pushScanLog(`open ${clipName} · ${frameCount} frames · ${videoWidth}×${videoHeight}`);
+    pushScanLog(rotationLog(rotation, videoWidth, videoHeight));
+    pushScanLog(`luma grid ${cols}×${rows} · ${glyphCount.toLocaleString("en-US")} cells`);
     pushScanLog(
       `tone lo ${TONE.blackPoint.toFixed(2)} · hi ${TONE.whitePoint.toFixed(2)} · γ ${TONE.gamma.toFixed(2)}`
     );
     pushScanLog("decode h.264 · on-device");
 
-    startDecode({ gen, url: clipUrl, cols, rows, frameCount });
+    startDecode({ gen, url: clipUrl, cols, rows, frameCount, rotation });
 
     if (handoff) {
       // The terminal prelude already played the scan. Begin the drift on the

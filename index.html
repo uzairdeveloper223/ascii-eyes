@@ -70,7 +70,7 @@
             <canvas id="scan-preview" width="1152" height="648"></canvas>
             <span class="feed-scanline" aria-hidden="true"></span>
             <span class="feed-tag feed-tag--left">RAW FEED</span>
-            <span class="feed-tag feed-tag--right">ROTATE 90° CCW</span>
+            <span class="feed-tag feed-tag--right" id="scan-rotate-tag">ROTATE 90° CCW</span>
           </div>
           <div class="feed-foot">
             <span id="scan-file">EYES.MP4</span>
@@ -180,6 +180,31 @@
                 <strong id="picked-name">—</strong>
                 <span id="picked-info">—</span>
               </div>
+
+              <div class="orient" role="group" aria-labelledby="orient-label">
+                <span class="orient__label" id="orient-label">ORIENTATION</span>
+                <div class="orient__options">
+                  <button type="button" class="orient__btn" data-rotate="auto" aria-pressed="true">
+                    AUTO
+                  </button>
+                  <button type="button" class="orient__btn" data-rotate="0" aria-pressed="false">
+                    0°
+                  </button>
+                  <button type="button" class="orient__btn" data-rotate="90" aria-pressed="false">
+                    90° CCW
+                  </button>
+                  <button type="button" class="orient__btn" data-rotate="180" aria-pressed="false">
+                    180°
+                  </button>
+                  <button type="button" class="orient__btn" data-rotate="270" aria-pressed="false">
+                    90° CW
+                  </button>
+                </div>
+                <p class="orient__resolved" id="orient-resolved" aria-live="polite">
+                  Portrait clips turn 90° CCW into landscape; landscape clips stay as they are.
+                </p>
+              </div>
+
               <div class="drop__actions">
                 <button type="button" class="landing__btn landing__btn--primary" id="btn-render">
                   RENDER IN BROWSER

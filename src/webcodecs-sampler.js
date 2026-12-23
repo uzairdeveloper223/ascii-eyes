@@ -92,6 +92,7 @@ function demuxMp4(arrayBuffer) {
  * @param {number} options.cols
  * @param {number} options.rows
  * @param {number} [options.fps]
+ * @param {number} [options.rotation]  Degrees counter-clockwise (0/90/180/270).
  * @param {(progress: {frame: number, frameCount: number, luma: Uint8Array}) => void} [options.onProgress]
  * @param {AbortSignal} [options.signal]
  */
@@ -100,6 +101,7 @@ export async function sampleWithWebCodecs({
   cols,
   rows,
   fps = 30,
+  rotation = 90,
   onProgress,
   signal,
 }) {
@@ -139,7 +141,7 @@ export async function sampleWithWebCodecs({
     }
     try {
       const slot = Math.min(written, frameCount - 1);
-      drawFrameRotated(ctx, frame, cols, rows);
+      drawFrameRotated(ctx, frame, cols, rows, rotation);
       const pixels = ctx.getImageData(0, 0, cols, rows).data;
       const offset = slot * cellCount;
       for (let cell = 0; cell < cellCount; cell += 1) {
