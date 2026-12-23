@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#050505" />
+    <meta
+      name="description"
+      content="Turn any video into a living black-and-white ASCII particle field, rendered locally in your browser. Or download the Python kit and run it on your own machine."
+    />
+    <title>EYES — ASCII FIELD</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' rx='6' fill='%23050505'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='17' font-weight='700' text-anchor='middle' fill='%23f2efe7'%3E@%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-phase="boot">
+    <canvas
+      id="stage"
+      aria-label="Black and white ASCII rendering of eyes.mp4. Glyphs drift as particles, assemble into the video, then play."
+    ></canvas>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <header class="hud">
+      <div class="brand">
+        <span class="brand__mark">EYES</span>
+        <span class="brand__rule" aria-hidden="true"></span>
+        <span class="brand__sub">ASCII FIELD<br />LOCAL RENDER</span>
+      </div>
+      <div class="status" role="status" aria-live="polite">
+        <span class="status__dot" aria-hidden="true"></span>
+        <span id="status-text">BOOTING</span>
+      </div>
+    </header>
+
+    <aside class="corner-meta" aria-hidden="true">
+      <span id="meta-grid">GRID —</span>
+      <span id="meta-glyphs">— GLYPHS</span>
+      <span>BLACK / WHITE</span>
+    </aside>
+
+    <p class="hint" id="hint" aria-hidden="true">DRIFTING</p>
+
+    <footer class="controls" id="controls" aria-label="Playback controls">
+      <button type="button" id="btn-play" disabled>PAUSE</button>
+      <button type="button" id="btn-replay" disabled>REPLAY</button>
+      <button type="button" id="btn-invert" aria-pressed="false" disabled>INVERT</button>
+      <button type="button" id="btn-sound" aria-pressed="false" disabled>SOUND OFF</button>
+      <button type="button" id="btn-new" hidden>NEW CLIP</button>
+    </footer>
+
+    <!-- Local render terminal: shown while every frame is decoded into the grid. -->
+    <section class="scan" id="scan" aria-labelledby="scan-title">
+      <header class="scan__top">
+        <span class="scan__brand">
+          <i class="scan__blink" aria-hidden="true"></i>
+          EYES <span class="scan__slash">//</span> LOCAL RENDER ENGINE
+        </span>
+        <span class="scan__mode">
+          H.264 <span aria-hidden="true">→</span> LUMA GRID
+          <span aria-hidden="true">→</span> ASCII
+          <span class="scan__mode-sep">·</span> ON-DEVICE
+        </span>
+      </header>
+
+      <div class="scan__main">
+        <div class="scan__feed">
+          <div class="feed-viewport">
+            <canvas id="scan-preview" width="1152" height="648"></canvas>
+            <span class="feed-scanline" aria-hidden="true"></span>
+            <span class="feed-tag feed-tag--left">RAW FEED</span>
+            <span class="feed-tag feed-tag--right">ROTATE 90° CCW</span>
+          </div>
+          <div class="feed-foot">
+            <span id="scan-file">EYES.MP4</span>
+            <span id="scan-dims">—</span>
+            <span id="scan-res">GRID —</span>
+          </div>
+        </div>
+
+        <div class="scan__readout">
+          <p class="scan__kicker">
+            <span class="scan__blink" aria-hidden="true"></span>
+            <span id="scan-kicker">LOCAL RENDER IN PROGRESS</span>
+          </p>
+          <h1 id="scan-title" class="visually-hidden">
+            Rendering your clip locally on this device
+          </h1>
+
+          <div class="scan__count" aria-hidden="true">
+            <span class="scan__count-now" id="scan-count">000</span>
+            <span class="scan__count-total">/ <span id="scan-total">000</span></span>
+          </div>
+
+          <div class="scan__percent" aria-hidden="true">
+            <span id="scan-pct">0.0</span><span class="scan__percent-sign">%</span>
+          </div>
+
+          <dl class="scan__specs">
+            <div>
+              <dt>GRID</dt>
+              <dd id="scan-grid">—</dd>
+            </div>
+            <div>
+              <dt>GLYPHS</dt>
+              <dd id="scan-glyphs">—</dd>
+            </div>
+            <div>
+              <dt>ELAPSED</dt>
+              <dd id="scan-elapsed">0.0s</dd>
+            </div>
+            <div>
+              <dt>STAGE</dt>
+              <dd id="scan-step">LOADING</dd>
+            </div>
+          </dl>
+
+          <ol class="scan__log" id="scan-log" aria-hidden="true"></ol>
+        </div>
+      </div>
+
+      <footer class="scan__bottom">
+        <div class="scan__bar-head">
+          <span>PROGRESS</span>
+          <span id="scan-bar-note">READING VIDEO</span>
+        </div>
+        <div
+          class="progress__track"
+          id="scan-progress"
+          role="progressbar"
+          aria-label="Local ASCII render progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <span class="progress__bar" id="scan-bar"></span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Landing: pick any clip, then render it here or download the local Python kit. -->
+    <section class="landing" id="landing" hidden aria-labelledby="landing-title">
+      <div class="landing__inner">
+        <header class="landing__top">
+          <span class="scan__brand">
+            <i class="scan__blink" aria-hidden="true"></i>
+            EYES <span class="scan__slash">//</span> ASCII FIELD
+          </span>
+          <span class="landing__top-note">ON-DEVICE RENDER · NOTHING IS UPLOADED</span>
+        </header>
+
+        <div class="landing__body">
+          <p class="landing__kicker">PICK A CLIP · WATCH IT BECOME GLYPHS</p>
+          <h1 class="landing__title" id="landing-title">
+            Turn any video into a<br />
+            <em>living ASCII field.</em>
+          </h1>
+          <p class="landing__copy">
+            Your clip is decoded into a 192-column grid of glyphs right here in your browser,
+            drifts apart as particles, snaps back together and plays in black and white.
+            Render it on this page, or download the Python kit and run the whole thing locally.
+          </p>
+
+          <div class="drop" id="drop">
+            <div class="drop__panel drop__panel--idle" id="drop-idle">
+              <span class="drop__glyph" aria-hidden="true">[ + ]</span>
+              <div class="drop__text">
+                <strong>DROP A VIDEO HERE</strong>
+                <span>MP4 renders fastest · WebM / MOV also work · up to 400 MB</span>
+              </div>
+              <button type="button" class="landing__btn landing__btn--primary" id="btn-choose">
+                CHOOSE VIDEO
+              </button>
+            </div>
+
+            <div class="drop__panel drop__panel--picked" id="drop-picked" hidden>
+              <div class="drop__file">
+                <span class="drop__file-tag">SELECTED CLIP</span>
+                <strong id="picked-name">—</strong>
+                <span id="picked-info">—</span>
+              </div>
+              <div class="drop__actions">
+                <button type="button" class="landing__btn landing__btn--primary" id="btn-render">
+                  RENDER IN BROWSER
+                </button>
+                <button type="button" class="landing__btn" id="btn-download-kit">
+                  DOWNLOAD LOCAL KIT (.ZIP)
+                </button>
+                <button type="button" class="landing__btn landing__btn--ghost" id="btn-change">
+                  CHANGE FILE
+                </button>
+              </div>
+              <p class="drop__note" id="kit-note">
+                The kit zip holds your clip, the Python launcher and terminal renderer, plus a prebuilt
+                copy of this page. Unzip it, then run <code>python3 launch.py --terminal</code> to render
+                the clip in your terminal and open it fullscreen.
+              </p>
+            </div>
+          </div>
+
+          <p class="landing__error" id="landing-error" hidden role="alert"></p>
+        </div>
+
+        <footer class="landing__foot" aria-hidden="true">
+          <span>01 — PICK A CLIP</span>
+          <span>02 — RENDER HERE, OR TAKE THE KIT</span>
+          <span>03 — <code>python3 launch.py --terminal</code></span>
+        </footer>
+      </div>
+      <input
+        type="file"
+        id="file-input"
+        accept="video/*,.mp4,.m4v,.mov,.webm,.ogv"
+        hidden
+        tabindex="-1"
+      />
+    </section>
+
+    <section class="fatal" id="fatal" hidden aria-labelledby="fatal-title">
+      <p class="eyebrow">SIGNAL LOST</p>
+      <h2 id="fatal-title">The field could not start.</h2>
+      <p id="fatal-message"></p>
+      <button type="button" id="fatal-retry">TRY AGAIN</button>
+    </section>
+
+    <video
+      id="source"
+      class="source-video"
+      playsinline
+      preload="auto"
+      aria-hidden="true"
+      tabindex="-1"
+    ></video>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

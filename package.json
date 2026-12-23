@@ -1,0 +1,19 @@
+{
+  "name": "ascii-eyes",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Eyes.mp4 as a locally-rendered, black-and-white ASCII particle field.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.11"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "mp4box": "^0.5.4"
+  }
+}
